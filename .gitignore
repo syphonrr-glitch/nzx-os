@@ -1,0 +1,16 @@
+/data/
+/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.db
+*.db-*
+*.sqlite*
+*.bak
+*.backup*
+/agent-templates/windows.zip

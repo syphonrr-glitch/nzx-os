@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NZX OS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/nzx.css?v=20261115-procs2" />
+  <link rel="stylesheet" href="/static/nzx-bg.css?v=20261115-cool" />
+</head>
+<body>
+  <div id="login" class="login-screen">
+    <div class="glass login-card">
+      <div class="logo">NZX <span>OS</span></div>
+      <p class="muted">Sign in to your control centre</p>
+      <form id="login-form" method="post" action="/api/auth/login" onsubmit="return false">
+        <label>Username<input id="login-user" autocomplete="username" required /></label>
+        <label>Password<input id="login-pass" type="password" autocomplete="current-password" required minlength="8" /></label>
+        <button type="submit" class="btn primary">Sign in</button>
+        <p id="login-err" class="err"></p>
+      </form>
+    </div>
+  </div>
+
+  <div id="shell" class="shell hidden">
+    <aside class="sidebar glass">
+      <div class="brand">NZX <span>OS</span></div>
+      <nav id="nav">
+        <button data-view="dashboard" class="active">Dashboard</button>
+        <button data-view="metrics">System Status</button>
+          <button data-view="processes">Processes</button>
+        <button data-view="apps">Applications</button>
+        <button data-view="servers">Servers</button>
+        <button data-view="sessions">Sessions</button>
+        <button data-view="users">Users</button>
+        <button data-view="settings">Settings</button>
+      </nav>
+      <div class="sidebar-foot">
+        <span id="who" class="muted"></span>
+        <button id="logout" class="btn ghost">Logout</button>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="topbar glass">
+        <h1 id="title">Dashboard</h1>
+        <div class="topbar-right">
+          <span id="conn" class="pill offline">Connecting</span>
+          <span id="clock" class="muted"></span>
+        </div>
+      </header>
+      <div id="views" class="views"></div>
+    </main>
+  </div>
+  <div id="modal" class="modal hidden">
+    <div class="glass modal-card">
+      <h2 id="modal-title"></h2>
+      <form id="modal-form"></form>
+      <div class="modal-actions">
+        <button type="button" id="modal-cancel" class="btn ghost">Cancel</button>
+        <button type="button" id="modal-ok" class="btn primary">Save</button>
+      </div>
+    </div>
+  </div>
+  <div id="toast" class="toast glass hidden"></div>
+  <script src="/static/nzx.js?v=20261128-exit1"></script>
+</body>
+</html>
