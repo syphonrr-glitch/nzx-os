@@ -400,3 +400,31 @@ html, body { min-height: 100%; overflow-x: hidden; }
   }
   #nzx-action-notice { transition: none !important; }
 }
+
+/* Console and live tmux views */
+.console-head, .session-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.console-head > div { margin-right: auto; min-width: 0; }
+.console-head h2 { margin: 0 0 4px; font: 600 16px ui-monospace, monospace; overflow-wrap: anywhere; }
+.command-console .muted, #session-status { font-size: 12px; align-self: center; }
+.command-console .term, #sess-term {
+  background: #090e18; color: #deebff; font-size: 14px; line-height: 1.5;
+  padding: 14px; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
+}
+.command-console .term { height: clamp(210px, 55dvh, 900px); max-height: none; margin: 16px 0 12px; }
+.command-console input { min-width: 0; margin: 0; font: 14px ui-monospace, monospace; }
+.command-console .btn, #session-tools .btn { width: auto; margin: 0; }
+.command-console .btn:disabled, .session-buttons .btn:disabled { opacity: .5; cursor: default; }
+#console-help { margin-top: 10px; }
+#session-grid .card { min-width: 0; overflow-wrap: anywhere; }
+.session-buttons { margin-top: 12px; gap: 6px; }
+.session-buttons .btn { flex: 1 0 auto; padding: 8px; }
+#session-status { margin-left: auto; }
+#modal.session-logs .modal-card { width: min(900px, calc(100vw - 28px)); max-height: 94dvh; overflow: auto; }
+#sess-term { height: 50dvh; max-height: 50dvh; }
+@media (max-width: 560px) {
+  .command-console .cmd-row { flex-wrap: wrap; }
+  .command-console input { flex-basis: 100%; font-size: 16px; }
+  .command-console .cmd-row .btn { flex: 1; }
+  .command-console .term { height: 36dvh; font-size: 13px; }
+  #session-status { margin-left: 0; }
+}

@@ -1,0 +1,30 @@
+name: Console and session checks
+on:
+  push:
+    branches: [feature/live-console]
+  pull_request:
+    paths: ["backend/**", "frontend/**", ".github/workflows/console-tests.yml"]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install test dependencies
+        run: |
+          command -v tmux || (sudo apt-get update && sudo apt-get install -y tmux)
+          python3 -m venv .venv
+          .venv/bin/pip install -r backend/requirements.txt
+      - name: Test the shell and session snapshots
+        working-directory: backend
+        run: |
+          ../.venv/bin/python -c 'from app.main import app'
+          ../.venv/bin/python -m unittest discover -s tests -v
+      - name: Check browser scripts
+        run: |
+          node --check frontend/static/nzx.js
+          node --check frontend/static/console.js

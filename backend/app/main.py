@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, metrics, sessions as sess
+from . import auth, console, metrics, sessions as sess
 from .config import BASE_DIR, COOKIE_NAME, HOST, JARVIS_ROOT, PORT, ensure_dirs
 from .db import audit, db, init_db, row_to_dict
 
@@ -206,9 +206,10 @@ def login(body: LoginBody, request: Request, response: Response):
 
 
 @app.post("/api/auth/logout")
-def logout(response: Response, user: dict = Depends(require_user)):
+async def logout(request: Request, response: Response, user: dict = Depends(require_user)):
+    console.disconnect(request.cookies[COOKIE_NAME])
     response.delete_cookie(COOKIE_NAME)
-    audit(user["username"], "logout", "")
+    await asyncio.to_thread(audit, user["username"], "logout", "")
     return {"ok": True}
 
 
@@ -254,9 +255,12 @@ async def ws_metrics(ws: WebSocket):
             pass
 
 
+app.websocket("/ws/console")(console.console_socket)
+
+
 @app.get("/api/sessions")
-def api_sessions(user: dict = Depends(require_user)):
-    return sess.list_sessions()
+def api_sessions(include_external: bool = False, user: dict = Depends(require_user)):
+    return sess.list_sessions(include_external=include_external and user["role"] == "admin")
 
 
 @app.post("/api/sessions")

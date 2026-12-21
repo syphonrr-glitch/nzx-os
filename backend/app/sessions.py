@@ -30,21 +30,28 @@ def _shell_quote(value: str) -> str:
 
 
 def tmux_running(name: str) -> bool:
-    r = _tmux("has-session", "-t", name)
+    r = _tmux("has-session", "-t", "=" + name)
     return r.returncode == 0
 
 
-def list_sessions() -> List[Dict[str, Any]]:
+def list_sessions(include_external: bool = False) -> List[Dict[str, Any]]:
     with db() as conn:
         rows = conn.execute("SELECT * FROM sessions ORDER BY id").fetchall()
+    # One consistent snapshot per refresh, including exact names like nzx-1 vs nzx-10.
+    result = _tmux("list-sessions", "-F", "#{session_name}")
+    running = set(result.stdout.splitlines()) if result.returncode == 0 else set()
     out = []
     for row in rows:
         d = row_to_dict(row)
         assert d
         name = tmux_name(d["id"])
-        d["status"] = "running" if tmux_running(name) else "stopped"
+        d["status"] = "running" if name in running else "stopped"
         d["tmux"] = name
+        running.discard(name)
         out.append(d)
+    if include_external:
+        for name in sorted(running):
+            out.append({"name": name, "tmux": name, "status": "running", "external": True})
     return out
 
 
@@ -173,7 +180,7 @@ def stop_session(sid: int) -> Tuple[bool, str]:
             )
         except Exception:
             pass
-    _tmux("kill-session", "-t", name)
+    _tmux("kill-session", "-t", "=" + name)
     return True, "stopped"
 
 
@@ -188,12 +195,12 @@ def send_input(sid: int, text: str, enter: bool = True) -> Tuple[bool, str]:
     if not tmux_running(name):
         return False, "Session is not running"
     # tmux send-keys interprets the string; do not pass a raw shell.
-    args = ["send-keys", "-t", name, "-l", text]
+    args = ["send-keys", "-t", "=" + name, "-l", "--", text]
     r = _tmux(*args)
     if r.returncode != 0:
         return False, (r.stderr or "send failed").strip()
     if enter:
-        r2 = _tmux("send-keys", "-t", name, "Enter")
+        r2 = _tmux("send-keys", "-t", "=" + name, "Enter")
         if r2.returncode != 0:
             return False, (r2.stderr or "enter failed").strip()
     return True, "sent"
@@ -204,5 +211,5 @@ def session_logs(sid: int, lines: int = 200) -> str:
     if not tmux_running(name):
         return "[session not running]"
     lines = max(20, min(lines, 2000))
-    r = _tmux("capture-pane", "-t", name, "-p", "-S", f"-{lines}")
+    r = _tmux("capture-pane", "-t", "=" + name, "-p", "-S", f"-{lines}")
     return r.stdout if r.returncode == 0 else (r.stderr or "capture failed")

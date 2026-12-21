@@ -39,7 +39,7 @@
   let users = [];
   let apiOnline = false;
   const serverHistory = {};
-  const titles = { dashboard: "Dashboard", metrics: "System Status", apps: "Applications", servers: "Servers", sessions: "Sessions", users: "Users", settings: "Settings", processes: "Processes" };
+  const titles = { dashboard: "Dashboard", metrics: "System Status", apps: "Applications", servers: "Servers", sessions: "Sessions", console: "Console", users: "Users", settings: "Settings", processes: "Processes" };
 
   const api = async (path, opts = {}) => {
     let r;
@@ -67,7 +67,22 @@
     toast._t = setTimeout(() => t.classList.add("hidden"), 2600);
   };
 
+  let leaveView = null, generation = 0, serverTimer = null;
+  const resetView = () => {
+    generation++;
+    leaveView?.();
+    leaveView = null;
+    if (logView) closeModal();
+  };
+
   const showLogin = () => {
+    resetView();
+    closeModal();
+    clearInterval(serverTimer);
+    me = null;
+    current = "dashboard";
+    $("#views").innerHTML = "";
+    $("#login-pass").value = "";
     const login = $("#login") || $("#login-screen");
     login?.classList.remove("hidden");
     $("#shell")?.classList.add("hidden");
@@ -266,8 +281,8 @@
       }
     };
   };
-  $("#modal-cancel").onclick = () => $("#modal").classList.add("hidden");
-  $("#modal").onclick = (e) => { if (e.target.id === "modal") $("#modal").classList.add("hidden"); };
+  $("#modal-cancel").onclick = () => closeModal();
+  $("#modal").onclick = (e) => { if (e.target.id === "modal") closeModal(); };
 
   window.__nzxDeleteServer = async (id) => {
     if (!confirm("Delete this server registration? Its agent will re-register on next report.")) return;
@@ -283,7 +298,7 @@
 
   window.__nzxDeleteSession = async (id) => {
     if (!confirm("Delete this session?")) return;
-    try { await api("/api/sessions/" + id, { method: "DELETE" }); toast("Session deleted"); await loadSessions(); if (current === "sessions") render(); }
+    try { await api("/api/sessions/" + id, { method: "DELETE" }); toast("Session deleted"); sessionView?.refresh(); }
     catch (e) { toast(e.message); }
   };
 
@@ -299,29 +314,177 @@
     ], async (d) => {
       await api("/api/sessions/" + id, { method: "PATCH", body: JSON.stringify(d) });
       toast("Session updated");
-      await loadSessions(); render();
+      sessionView?.refresh();
     }, "Save");
   };
 
-  window.__nzxSessionLogs = async (id) => {
-    try {
-      const session = sessions.find((item) => item.id === Number(id));
-      const result = await api("/api/sessions/" + id + "/logs");
-      $("#modal-title").textContent = "Session: " + (session?.name || id);
+  const PERIOD = 5000;
+  let logView = null;
+
+  const closeModal = () => {
+    logView?.stop();
+    logView = null;
+    $("#modal").classList.add("hidden");
+    $("#modal").classList.remove("session-logs");
+    $("#modal-form").onsubmit = null;
+    $("#modal-form").innerHTML = "";
+    $("#modal-ok").disabled = false;
+    $("#modal-ok").onclick = null;
+    $("#modal-cancel").textContent = "Cancel";
+  };
+
+  // Refresh only the current view. Skip ticks while a request is in flight.
+  const watch = (read, show, fail) => {
+    let running = false, stopped = false, queued = false;
+    const refresh = async (force = false) => {
+      if (stopped) return;
+      if (running) { queued ||= force; return; }
+      running = true;
+      try {
+        const result = await read();
+        if (!stopped) show(result);
+      } catch (e) {
+        if (!stopped) fail(e);
+      } finally {
+        running = false;
+        if (queued) { queued = false; refresh(); }
+      }
+    };
+    const timer = setInterval(refresh, PERIOD);
+    refresh();
+    return { refresh: () => refresh(true), stop: () => { stopped = true; clearInterval(timer); } };
+  };
+
+  window.__nzxSessionLogs = id => {
+    if (me?.role !== "admin") return;
+    const session = sessions.find(item => item.id === Number(id));
+    if (!session) return;
+    closeModal();
+    const path = "/api/sessions/" + session.id;
+    $("#modal-title").textContent = "Session · " + session.name;
+    modalError().textContent = "";
+    $("#modal-form").innerHTML = `<div id="logs-status" class="muted">Loading logs…</div>
+      <pre id="sess-term" class="term" tabindex="0" aria-label="Session output"></pre>
+      <label for="sess-cmd">Send input</label>
+      <input id="sess-cmd" placeholder="Type a command…" autocomplete="off" autocapitalize="off" spellcheck="false" />`;
+    const term = $("#sess-term"), input = $("#sess-cmd"), status = $("#logs-status");
+    const submit = $("#modal-ok");
+    submit.textContent = "Send";
+    $("#modal-cancel").textContent = "Close";
+    $("#modal").classList.add("session-logs");
+    $("#modal").classList.remove("hidden");
+    const view = logView = watch(
+      () => api(path + "/logs", { cache: "no-store", signal: AbortSignal.timeout(8000) }),
+      result => {
+        const value = result.logs || "";
+        if (term.textContent !== value) {
+          const follow = term.scrollHeight - term.clientHeight - term.scrollTop < 32;
+          const offset = term.scrollTop;
+          term.textContent = value;
+          term.scrollTop = follow ? term.scrollHeight : offset;
+        }
+        status.textContent = "Updated " + new Date().toLocaleTimeString() + " · every 5s";
+      },
+      () => { status.textContent = "Logs unavailable · retrying in 5s"; }
+    );
+    submit.onclick = async () => {
+      if (submit.disabled) return;
+      const text = input.value;
+      submit.disabled = true;
       modalError().textContent = "";
-      $("#modal-form").innerHTML = `<pre id="sess-term" class="term" style="max-height:55vh;overflow:auto;white-space:pre-wrap">${esc(result.logs || "")}</pre><label>Send input</label><input id="sess-cmd" placeholder="Type a command…" />`;
-      $("#modal-ok").textContent = "Send";
-      $("#modal").classList.remove("hidden");
-      $("#modal-ok").onclick = async () => {
-        try {
-          const text = $("#sess-cmd").value;
-          if (text) await api("/api/sessions/" + id + "/send", { method: "POST", body: JSON.stringify({ text, enter: true }) });
-          const refreshed = await api("/api/sessions/" + id + "/logs");
-          $("#sess-term").textContent = refreshed.logs || "";
-          $("#sess-cmd").value = "";
-        } catch (e) { modalError().textContent = e.message; }
+      try {
+        await api(path + "/send", { method: "POST", body: JSON.stringify({ text, enter: true }) });
+        if (logView !== view) return;
+        if (input.value === text) input.value = "";
+        view.refresh();
+        input.focus();
+      } catch (e) {
+        if (logView === view) modalError().textContent = e.message;
+      } finally {
+        if (logView === view) submit.disabled = false;
+      }
+    };
+    $("#modal-form").onsubmit = e => { e.preventDefault(); submit.click(); };
+    input.focus();
+  };
+
+  let sessionView = null;
+  const mountSessions = v => {
+    const isAdmin = me?.role === "admin";
+    v.innerHTML = `<div class="toolbar" id="session-tools">
+      ${isAdmin ? `<button class="btn primary" id="add-session">+ Create Session</button>
+        <button class="btn ghost" id="start-all-sess" disabled>Start All</button>` : ""}
+      <span class="muted" id="session-status">Loading sessions…</span>
+      </div><div class="grid cols-3" id="session-grid"></div>`;
+    const grid = $("#session-grid"), status = $("#session-status"), start = $("#start-all-sess");
+    let last = "", starting = false;
+    const card = s => {
+      const running = s.status === "running";
+      const id = Number(s.id);
+      return `<div class="card glass">
+        <h3>${esc(s.name)}</h3>
+        <div class="muted">${s.external ? "External tmux · Read only" : esc(s.description || s.tmux)}</div>
+        ${s.exit_command ? '<div class="muted">Runs a notice command after exit</div>' : ""}
+        <div style="margin-top:8px"><span class="status-dot ${running ? "run" : "stop"}"></span>${running ? "Running" : "Stopped"}</div>
+        ${isAdmin && !s.external ? `<div class="session-buttons" data-id="${id}">
+          <button class="btn ok" data-action="${running ? "restart" : "start"}">${running ? "Restart" : "Start"}</button>
+          ${running ? '<button class="btn ghost" data-action="stop">Stop</button>' : ""}
+          <button class="btn ghost" data-action="edit">Edit</button>
+          <button class="btn ghost" data-action="logs">Logs / Send</button>
+          <button class="btn danger" data-action="delete">Delete</button>
+        </div>` : ""}</div>`;
+    };
+    const view = sessionView = watch(
+      () => api("/api/sessions?include_external=true", { cache: "no-store", signal: AbortSignal.timeout(8000) }),
+      rows => {
+        if (!Array.isArray(rows)) throw new Error("Invalid sessions response");
+        sessions = rows;
+        const html = rows.map(card).join("") || '<div class="muted">No sessions.</div>';
+        if (html !== last) { grid.innerHTML = html; last = html; }
+        if (start) start.disabled = starting || !sessions.some(s => !s.external);
+        status.textContent = "Updated " + new Date().toLocaleTimeString() + " · every 5s";
+      },
+      () => { status.textContent = "Sessions unavailable · retrying in 5s"; }
+    );
+    if (isAdmin) {
+      $("#add-session").onclick = () => formDialog("Create Session", [
+        { name: "name", label: "Name", required: true },
+        { name: "command", label: "Command", type: "textarea", required: true },
+        { name: "workdir", label: "Working directory" },
+        { name: "description", label: "Description", type: "textarea" },
+        { name: "exit_command", label: "Run after exit (shell command, optional)", type: "textarea", placeholder: "Runs when the main command exits; e.g. the S AI offline notice script" },
+      ], async (d) => { await api("/api/sessions", { method: "POST", body: JSON.stringify(d) }); toast("Session created"); sessionView?.refresh(); }, "Create");
+      start.onclick = async () => {
+        starting = start.disabled = true;
+        start.textContent = "Starting…";
+        let ok = 0, fail = 0;
+        for (const s of sessions.filter(s => !s.external)) {
+          if (sessionView !== view) break;
+          try { await api("/api/sessions/" + s.id + "/start", { method: "POST" }); ok++; }
+          catch { fail++; }
+        }
+        starting = start.disabled = false;
+        start.textContent = "Start All";
+        nzxActionNotice(`Started ${ok} session(s)` + (fail ? `, ${fail} failed` : ""));
+        view.refresh();
       };
-    } catch (e) { toast(e.message); }
+      grid.onclick = async e => {
+        const b = e.target.closest("button[data-action]");
+        if (!b || b.disabled) return;
+        const id = Number(b.parentElement.dataset.id), action = b.dataset.action;
+        if (action === "logs") return window.__nzxSessionLogs(id);
+        if (action === "edit") return window.__nzxEditSession(id);
+        if (action === "delete") return window.__nzxDeleteSession(id);
+        b.disabled = true;
+        try {
+          await api("/api/sessions/" + id + "/" + action, { method: "POST" });
+          toast(`Session ${{ start: "started", stop: "stopped", restart: "restarted" }[action]}`);
+          view.refresh();
+        } catch (error) { toast(error.message); }
+        finally { b.disabled = false; }
+      };
+    }
+    return () => { view.stop(); sessionView = null; sessions = []; };
   };
 
   /* ---------- data loaders ---------- */
@@ -350,7 +513,6 @@
     for (const id of Object.keys(serverHistory)) if (!ids.has(id)) delete serverHistory[id];
   };
   const loadApps = async () => { apps = (await api("/api/apps")) || []; };
-  const loadSessions = async () => { sessions = (await api("/api/sessions")) || []; };
   const loadUsers = async () => { users = (await api("/api/users")) || []; };
 
   const renderConnectedServers = (data, error = "") => {
@@ -463,6 +625,9 @@
 
   /* ---------- render views ---------- */
   const render = async () => {
+    if (!me) return;
+    resetView();
+    const version = generation;
     setNavActive();
     $("#title").textContent = titles[current] || "NZX OS";
     const v = $("#views");
@@ -512,10 +677,11 @@
           metricsAt = Date.now();
           let serverLoadError = "";
           try { await loadServers(); } catch (e) { serverLoadError = e.message; servers = []; }
-          renderSystemStatus(v, m, serverLoadError);
-        } catch (e) { v.innerHTML = `<div class="card glass err">${esc(e.message)}</div>`; }
+          if (version === generation) renderSystemStatus(v, m, serverLoadError);
+        } catch (e) { if (version === generation) v.innerHTML = `<div class="card glass err">${esc(e.message)}</div>`; }
       } else if (current === "apps") {
         await loadApps();
+        if (generation !== version) return;
         const isAdmin = me?.role === "admin";
         v.innerHTML = `<div class="toolbar">${isAdmin ? `<button class="btn primary" id="add-app" style="width:auto;margin:0">+ Register App</button>` : ""}</div>
           <div class="grid cols-3">${apps.map((a) => `<div class="card glass">
@@ -539,6 +705,7 @@
         }
       } else if (current === "servers") {
         await loadServers();
+        if (generation !== version) return;
         const isAdmin = me?.role === "admin";
         v.innerHTML = `<div class="toolbar">${isAdmin ? `<button class="btn primary" id="add-server" style="width:auto;margin:0">+ Register Server</button>` : ""}</div>
           <div class="grid cols-3">${servers.map((s) => { const age = s.last_seen ? Date.now() / 1000 - numeric(s.last_seen) : null; const online = age != null && age < 40; const m = s.metrics || {};
@@ -559,53 +726,13 @@
           $$("[data-agent]").forEach((b) => b.onclick = () => downloadAgent(b.dataset.agent));
           $$("[data-delete-server]").forEach((b) => b.onclick = () => window.__nzxDeleteServer(b.dataset.deleteServer));
         }
+      } else if (current === "console" && me?.role === "admin") {
+        leaveView = window.mountConsole(v);
       } else if (current === "sessions") {
-        await loadSessions();
-        const isAdmin = me?.role === "admin";
-        v.innerHTML = `<div class="toolbar">${isAdmin ? `<button class="btn primary" id="add-session" style="width:auto;margin:0">+ Create Session</button><button class="btn ghost" id="start-all-sess" style="width:auto;margin:0">▶ Start All</button>` : ""}</div>
-          <div class="grid cols-3">${sessions.map((s) => `<div class="card glass"><h3>${esc(s.name)}</h3>
-            <div class="muted" style="font-size:12px;margin-top:6px">${esc(s.description || "")}</div>
-            ${s.exit_command ? `<div class="muted" style="font-size:11px;margin-top:4px">Runs a notice command after exit</div>` : ""}
-            <div style="margin-top:8px"><span class="status-dot ${s.status === "running" ? "run" : "stop"}"></span>${s.status === "running" ? "Running" : "Stopped"}</div>
-            ${isAdmin ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
-              <button class="btn ok" data-session-action="${s.status === "running" ? "restart" : "start"}" data-session-id="${s.id}" style="flex:1;padding:8px">${s.status === "running" ? "Restart" : "Start"}</button>
-              ${s.status === "running" ? `<button class="btn ghost" data-session-action="stop" data-session-id="${s.id}" style="flex:1;padding:8px">Stop</button>` : ""}
-              <button class="btn ghost" data-session-edit="${s.id}" style="flex:1;padding:8px">Edit</button>
-              <button class="btn ghost" data-session-logs="${s.id}" style="flex:1;padding:8px">Logs / Send</button>
-              <button class="btn danger" data-delete-session="${s.id}" style="flex:1;padding:8px">Delete</button>
-            </div>` : ""}</div>`).join("") || `<div class="muted">No sessions.</div>`}</div>`;
-        if (isAdmin) {
-          $("#add-session").onclick = () => formDialog("Create Session", [
-            { name: "name", label: "Name", required: true },
-            { name: "command", label: "Command", type: "textarea", required: true },
-            { name: "workdir", label: "Working directory" },
-            { name: "description", label: "Description", type: "textarea" },
-            { name: "exit_command", label: "Run after exit (shell command, optional)", type: "textarea", placeholder: "Runs when the main command exits; e.g. the S AI offline notice script" },
-          ], async (d) => { await api("/api/sessions", { method: "POST", body: JSON.stringify(d) }); toast("Session created"); await loadSessions(); render(); }, "Create");
-          $("#start-all-sess").onclick = async () => {
-            const b = $("#start-all-sess"); b.disabled = true; b.textContent = "Starting all…";
-            let ok = 0, fail = 0;
-            for (const s of sessions) { try { await api("/api/sessions/" + s.id + "/start", { method: "POST" }); ok++; } catch { fail++; } }
-            b.disabled = false; b.textContent = "▶ Start All";
-            nzxActionNotice(`Started ${ok} session(s)` + (fail ? `, ${fail} failed` : ""));
-            setTimeout(render, 800);
-          };
-          $$("[data-session-action]").forEach((b) => b.onclick = async () => {
-            const id = b.dataset.sessionId;
-            const action = b.dataset.sessionAction;
-            try {
-              await api("/api/sessions/" + id + "/" + action, { method: "POST" });
-              toast(`Session ${{ start: "started", stop: "stopped", restart: "restarted" }[action]}`);
-            }
-            catch (e) { toast(e.message); }
-            setTimeout(render, 800);
-          });
-          $$("[data-session-logs]").forEach((b) => b.onclick = () => window.__nzxSessionLogs(b.dataset.sessionLogs));
-          $$("[data-session-edit]").forEach((b) => b.onclick = () => window.__nzxEditSession(b.dataset.sessionEdit));
-          $$("[data-delete-session]").forEach((b) => b.onclick = () => window.__nzxDeleteSession(b.dataset.deleteSession));
-        }
+        leaveView = mountSessions(v);
       } else if (current === "users") {
         await loadUsers();
+        if (generation !== version) return;
         const isAdmin = me?.role === "admin";
         v.innerHTML = `<div class="toolbar">${isAdmin ? `<button class="btn primary" id="invite-user" style="width:auto;margin:0">+ Invite User</button>` : ""}</div>
           <table class="table glass" style="padding:14px"><thead><tr><th>Username</th><th>Role</th><th>Created</th></tr></thead>
@@ -618,22 +745,32 @@
         v.innerHTML = `<div class="card glass"><h3>Settings</h3>
           <p class="muted">Signed in as <b>${esc(me?.username || "?")}</b> (${esc(me?.role || "")})</p>
           <button class="btn primary" id="change-pw" style="width:auto;margin:10px 0">Change password</button>
-          <div><button class="btn danger" id="logout">Log out</button></div></div>`;
-        $("#logout").onclick = async () => {
-          try { await api("/api/auth/logout", { method: "POST" }); }
-          catch (e) { toast(e.message); }
-          showLogin();
-        };
+          <div><button class="btn danger" id="settings-logout">Log out</button></div></div>`;
+        $("#settings-logout").onclick = signOut;
         $("#change-pw").onclick = () => formDialog("Change Password", [
           { name: "current_password", label: "Current password", type: "password", required: true },
           { name: "new_password", label: "New password", type: "password", required: true },
         ], async (d) => { await api("/api/users/me/password", { method: "POST", body: JSON.stringify(d) }); toast("Password changed"); }, "Update");
       }
-    } catch (e) { v.innerHTML = `<div class="card glass err">${esc(e.message)}</div>`; }
+    } catch (e) { if (version === generation) v.innerHTML = `<div class="card glass err">${esc(e.message)}</div>`; }
   };
 
   /* ---------- nav ---------- */
-  $$("#nav button").forEach((b) => b.onclick = () => { current = b.dataset.view; render(); });
+  $$("#nav button").forEach(b => b.onclick = () => {
+    if (current === b.dataset.view) return;
+    current = b.dataset.view;
+    render();
+  });
+  window.addEventListener("pagehide", resetView);
+  window.addEventListener("pageshow", e => { if (e.persisted && me) render(); });
+
+  const signOut = async () => {
+    resetView();
+    try { await api("/api/auth/logout", { method: "POST" }); }
+    catch (e) { toast(e.message); }
+    showLogin();
+  };
+  $("#logout").onclick = signOut;
 
   /* ---------- login ---------- */
   $("#login-pass").minLength = 1;
@@ -649,6 +786,7 @@
 
   const boot = async () => {
     me = await api("/api/auth/me");
+    $('#nav [data-view="console"]').classList.toggle("hidden", me.role !== "admin");
     const who = $("#who") || $("#me");
     if (who) who.textContent = me.username;
     const login = $("#login") || $("#login-screen");
@@ -657,8 +795,10 @@
     connectWs();
     try { await loadServers(); } catch {}
     try { await loadApps(); } catch {}
+    if (!me) return;
     render();
-    setInterval(async () => {
+    clearInterval(serverTimer);
+    serverTimer = setInterval(async () => {
       if (current !== "servers" && current !== "metrics") return;
       try {
         await loadServers();
