@@ -95,6 +95,8 @@ async def serve(ws: WebSocket, token: str, user: dict, stop: asyncio.Event) -> N
         "LANG": "C.UTF-8", "SHELL": "/bin/bash", "HISTFILE": "/dev/null",
         "PS1": r"\u@\h:\w\$ ",
     }
+    if "TMUX_TMPDIR" in os.environ:
+        env["TMUX_TMPDIR"] = os.environ["TMUX_TMPDIR"]
     target = ["tmux", "-L", "nzx-console-" + secrets.token_hex(16)]
     proc = await asyncio.create_subprocess_exec(
         *target, "-f", "/dev/null", "-C", "new-session", "-s", "console",

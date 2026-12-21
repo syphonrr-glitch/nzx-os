@@ -28,3 +28,7 @@ jobs:
         run: |
           node --check frontend/static/nzx.js
           node --check frontend/static/console.js
+      - name: Exercise the dashboard with real tmux in Chrome
+        run: |
+          .venv/bin/pip install playwright==1.51.0
+          .venv/bin/python backend/tests/browser_console.py
